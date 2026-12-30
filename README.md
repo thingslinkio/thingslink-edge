@@ -26,21 +26,55 @@ English | [简体中文](README.zh-CN.md)
 
 ## Architecture Overview
 
-```text
-+-----------------------------------------------------------------------------+
-|                           thingslink-edge v0.4.0 (Go, CGO=0)                |
-|                                                                             |
-|  [10 Southbound Connectors]   [Local Autonomy & Sandbox] [Northbound Sync v3]|
-|  Modbus RTU/TCP, DL/T 645 --> ConnectorHub + Converter -> P0 Control/REALTIME|
-|  HJ 212, MQTT Bridge, HTTP -> Local TSL / WASM Sandbox -> P1 HTTPS Gzip /    |
-|  OPC-UA, S7, BACnet, Raw  <-- Raw Rules / Shadow / Alarm     MQTT BACKFILL   |
-|  [Embedded Mochi-MQTT &   <-- Selective Filter Policy  <- MQTTS/WSS + HTTPS  |
-|   LAN HTTP Proxy]             & Downlink Router           mTLS Hot Rotation  |
-|                                      |                       v               |
-|                     [Embedded SQLite WAL Store]  [Loopback Observability]    |
-|                     configs | snapshots | alarms 127.0.0.1:9108              |
-|                     shadow  | outbox    | dlq    /healthz /readyz /metrics   |
-+-----------------------------------------------------------------------------+
+```mermaid
+flowchart TB
+    subgraph Field["Field Devices & LAN Sub-Devices"]
+        Industrial["Industrial Bus & Network Devices<br/>Modbus RTU/TCP · DL/T 645 · HJ 212<br/>OPC-UA · Siemens S7 · BACnet/IP · Raw Socket"]
+        LanDevices["LAN IoT & Bridge Devices<br/>MQTT / HTTP / Direct LAN Sub-Devices (e.g. ESP32-S3)"]
+    end
+
+    subgraph Edge["thingslink-edge v0.4.0 (Single Static Go Binary, CGO_ENABLED=0)"]
+        subgraph South["1. Southbound Collection & LAN Access"]
+            Hub["ConnectorHub & 10 Protocol Drivers<br/>Generation-Barrier Hot Reload · PointRouter"]
+            Lan["Embedded Mochi-MQTT Broker & LAN HTTP Proxy<br/>Offline PBKDF2 tlelc1.* Auth · Per-Device ACL"]
+        end
+
+        subgraph Core["2. Local Autonomy & Extension Sandbox"]
+            Pipeline["Declarative Converter & Sandbox<br/>7 Built-In Ops · wazero WASM · Opt-In goja JS"]
+            Rules["Local Rules, Alarms & Offline Shadow<br/>Unfiltered Raw Eval · ACTIVE/CLEARED · TSL Validation"]
+            Filter["Selective Cloud Filter Policy<br/>Deadband · Throttle · Windowed Aggregation"]
+        end
+
+        subgraph Storage["3. Embedded Persistence & Observability"]
+            SQLite[("SQLite WAL Store (synchronous=FULL)<br/>Configs · Snapshots · Shadow · Alarms · Outbox · DLQ")]
+            Obs["Loopback Observability (127.0.0.1:9108)<br/>/healthz · /readyz · /metrics"]
+        end
+
+        subgraph North["4. Northbound Hybrid Sync v3"]
+            Sync["SyncFSM, Downlink Router & P0/P1 Pacer<br/>MQTTS :8883 / WSS :443 · HTTPS Gzip & ETag/304"]
+            MTLS["Shared X.509 mTLS CertReloader<br/>0600 Key Check · SIGHUP & Periodic Fail-Safe"]
+        end
+    end
+
+    subgraph Cloud["ThingsLink Platform (Cloud SaaS / Self-Hosted)"]
+        Platform["EMQX (MQTTS / WSS) & Device Access HTTPS (:8081)<br/>Sync Manifest v3 · Telemetry · Shadow · Rules · Console"]
+    end
+
+    Industrial <--> Hub
+    LanDevices <--> Lan
+    Hub --> Pipeline
+    Lan --> Pipeline
+    Pipeline --> Rules
+    Rules --> Filter
+    Rules <--> SQLite
+    Filter --> SQLite
+    SQLite <--> Sync
+    Sync <--> MTLS
+    MTLS <--> Platform
+    Rules -.->|Local Linkage Write| Hub
+    Sync -.->|Cloud Downlink & Write-Back| Hub
+    Sync -.->|Desired Shadow & Revoke Kick| Lan
+    Obs -.->|Health & Metrics| SQLite
 ```
 
 ---

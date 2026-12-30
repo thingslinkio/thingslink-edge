@@ -26,21 +26,55 @@
 
 ## 整体架构
 
-```text
-+-----------------------------------------------------------------------------+
-|                           thingslink-edge v0.4.0 (Go, CGO=0)                |
-|                                                                             |
-|  [10 类南向工业连接器]         [本地自治与安全沙箱]        [北向混合同步 v3]   |
-|  Modbus RTU/TCP, DL/T 645 --> ConnectorHub + 转换器  --> P0 控制/实时上行    |
-|  HJ 212, MQTT 桥接, HTTP   -> 本地 TSL / WASM 沙箱   --> P1 HTTPS Gzip /     |
-|  OPC-UA, S7, BACnet, Raw  <-- 本地规则 / 影子 / 告警       MQTT 限速补传     |
-|  [内嵌 Mochi-MQTT 与      <-- 选择性过滤降采样引擎   <-- MQTTS/WSS + HTTPS   |
-|   LAN HTTP 代理]              与下行写回路由器            mTLS 双证热轮换    |
-|                                      |                       v               |
-|                     [内嵌 SQLite WAL 存储引擎]    [本机回环可观测端点]        |
-|                     配置快照 | 拓扑/模型 | 告警   127.0.0.1:9108             |
-|                     本地影子 | 队列     | 死信   /healthz /readyz /metrics   |
-+-----------------------------------------------------------------------------+
+```mermaid
+flowchart TB
+    subgraph Field["现场设备与局域网子设备"]
+        Industrial["工业总线与以太网设备<br/>Modbus RTU/TCP · DL/T 645 · HJ 212<br/>OPC-UA · Siemens S7 · BACnet/IP · Raw Socket"]
+        LanDevices["局域网物联网与桥接设备<br/>MQTT / HTTP / 局域网直连子设备（如 ESP32-S3）"]
+    end
+
+    subgraph Edge["thingslink-edge v0.4.0（单静态 Go 二进制，CGO_ENABLED=0）"]
+        subgraph South["1. 南向协议采集与局域网接入"]
+            Hub["ConnectorHub 与 10 类协议驱动<br/>代际屏障热更新 · PointRouter 写回路由"]
+            Lan["内嵌 Mochi-MQTT Broker 与 LAN HTTP 代理<br/>离线 PBKDF2 tlelc1.* 认证 · 单设备 ACL 隔离"]
+        end
+
+        subgraph Core["2. 本地自治与安全扩展沙箱"]
+            Pipeline["声明式转换管线与扩展沙箱<br/>7 类内置算子 · wazero WASM · 可选 goja JS"]
+            Rules["本地规则、有状态告警与离线影子<br/>全频原值评估 · ACTIVE/CLEARED · 本地 TSL 校验"]
+            Filter["选择性上云过滤策略<br/>死区过滤 · 节流 · 窗口聚合降采样"]
+        end
+
+        subgraph Storage["3. 内嵌持久化与可观测端点"]
+            SQLite[("SQLite WAL 存储引擎（synchronous=FULL）<br/>配置快照 · 拓扑/物模型 · 影子 · 告警 · 队列 · 死信")]
+            Obs["本机回环可观测端点（127.0.0.1:9108）<br/>/healthz · /readyz · /metrics"]
+        end
+
+        subgraph North["4. 北向混合同步 v3"]
+            Sync["SyncFSM、下行路由与 P0/P1 调度器<br/>MQTTS :8883 / WSS :443 · HTTPS Gzip 与 ETag/304"]
+            MTLS["共享 X.509 mTLS 证书热轮换器<br/>0600 私钥检查 · SIGHUP 与周期 Fail-Safe 重载"]
+        end
+    end
+
+    subgraph Cloud["ThingsLink 中心平台（公有云 SaaS / 自部署版）"]
+        Platform["EMQX（MQTTS / WSS）与设备接入 HTTPS（:8081）<br/>Sync Manifest v3 · 遥测 · 影子 · 规则 · 控制台"]
+    end
+
+    Industrial <--> Hub
+    LanDevices <--> Lan
+    Hub --> Pipeline
+    Lan --> Pipeline
+    Pipeline --> Rules
+    Rules --> Filter
+    Rules <--> SQLite
+    Filter --> SQLite
+    SQLite <--> Sync
+    Sync <--> MTLS
+    MTLS <--> Platform
+    Rules -.->|本地联动写回| Hub
+    Sync -.->|云端下行控制与写回| Hub
+    Sync -.->|期望影子下发与吊销踢线| Lan
+    Obs -.->|健康探针与指标| SQLite
 ```
 
 ---
