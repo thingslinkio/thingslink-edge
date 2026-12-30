@@ -1,0 +1,173 @@
+# ThingsLink Edge configuration template (Apache-2.0)
+# Never commit real access tokens, private keys, or customer secrets.
+
+edge:
+  node_name: "edge-gateway-01"
+  data_dir: "/var/lib/thingslink-edge"
+  log_level: "info" # debug | info | warn | error
+  log_format: "json" # json | text
+
+cloud:
+  # Primary persistent real-time MQTT channel (MQTTS :8883 or WSS :443/mqtt)
+  mqtt_broker_uri: "tls://api.thingslink.io:8883"
+  # Authenticated HTTPS sync & bulk channel (:443 -> things-link-access /device-access/v1/edge/**)
+  https_base_url: "https://api.thingslink.io"
+  project_key: "${THINGSLINK_PROJECT_KEY}"
+  gateway_key: "${THINGSLINK_GATEWAY_KEY}"
+
+  auth:
+    # token (or alias "secret", one-device-one-secret) | x509_mtls (ADR 0821 dual-cert hot rotation)
+    mode: "token"
+    # device_secret (default: MQTT username=projectKey/gatewayKey, password=accessToken) | v2_token (requires project_secret_file)
+    auth_style: "device_secret"
+    # Preferred: load access token from a 0600 file or env var
+    access_token_file: "/etc/thingslink-edge/secrets/access.token"
+    # Optional (only when auth_style=v2_token):
+    project_secret_file: ""
+    # For x509_mtls mode (client_key_file MUST be <= 0600; supports periodic mtime+SHA256 & SIGHUP fail-safe hot reload):
+    client_cert_file: ""
+    client_key_file: ""
+    ca_cert_file: ""
+    reload_interval_seconds: 30
+
+  tls:
+    # Production builds ALWAYS verify TLS chains & server hostname.
+    # Provide a custom CA bundle only for self-hosted deployments with private PKI.
+    ca_cert_file: ""
+    min_version: "1.2"
+
+  reconnect:
+    initial_backoff_ms: 1000
+    max_backoff_ms: 32000
+    jitter_factor: 0.15
+
+  heartbeat_interval_sec: 60
+
+storage:
+  sqlite_path: "/var/lib/thingslink-edge/edge.db"
+  # Bounded local telemetry ring buffer quota (config & audit snapshots are protected from eviction)
+  max_buffer_bytes: 268435456 # 256 MiB
+  max_dlq_entries: 2000
+  command_dedup_ttl_hours: 168 # 7 days
+
+backfill:
+  # Rate-limited low-priority backfill pacer to protect WAN links and PAYG/subscription quotas
+  max_batches_per_sec: 10
+  max_items_per_batch: 50
+  max_batch_bytes: 65536
+  quota_backoff_initial_sec: 30
+  quota_backoff_max_sec: 300
+  # Wave L2-C HTTPS streaming gzip backfill (POST /device-access/v1/edge/backfill/batch);
+  # automatically falls back to MQTT up/batch/backfill if an older cloud returns HTTP 404.
+  http_gzip_enabled: true
+  http_max_items_per_batch: 500
+  http_max_raw_bytes: 1887436       # ~1.8 MiB (strictly below 2 MiB server decompression cap)
+  http_max_compressed_bytes: 491520 # 480 KiB (strictly below 512 KiB server body cap)
+
+drivers:
+  modbus_rtu:
+    enabled: false
+    buses: []
+    # Example bus entry:
+    # - id: "rs485-0"
+    #   device: "/dev/ttyUSB0"
+    #   baud_rate: 9600
+    #   data_bits: 8
+    #   parity: "N" # N | E | O
+    #   stop_bits: 1
+    #   timeout_ms: 1000
+    #   frame_delay_ms: 20
+
+  modbus_tcp:
+    enabled: false
+    endpoints: []
+    # Example endpoint entry:
+    # - id: "plc-1"
+    #   address: "192.168.1.50:502"
+    #   timeout_ms: 1000
+
+discovery:
+  # Controlled low-frequency sub-device discovery (ADR 0829 / Wave L2-B).
+  # Disabled by default; scans ONLY explicit allowlist targets (CIDR/subnet sweeps forbidden).
+  enabled: false
+  scan_interval_sec: 300 # hard minimum >= 60s
+  probe_timeout_ms: 2000
+  bacnet_targets: []
+  opcua_endpoints: []
+  modbus_tcp_targets: []
+  s7_targets: []
+  # Example explicit allowlist entries:
+  # bacnet_targets: ["192.168.10.40:47808"]
+  # opcua_endpoints: ["opc.tcp://192.168.10.20:4840"]
+  # modbus_tcp_targets: ["192.168.10.50:502"]
+  # s7_targets:
+  #   - address: "192.168.10.30:102"
+  #     rack: 0
+  #     slot: 1
+  #     plc_model: "S7_1200"
+
+lan:
+  # D10 Embedded Mochi-MQTT v2 LAN Broker for direct LAN sub-devices (e.g., ESP32-S3).
+  # Disabled by default. Authenticates sub-devices offline via PBKDF2-HMAC-SHA256 hashes
+  # synced from /device-access/v1/edge/snapshots/topology (tlelc1.* credentials; zero plaintext).
+  # Binding a non-loopback address without TLS requires explicit allow_lan_plaintext: true.
+  mqtt_broker:
+    enabled: false
+    listen_addr: "127.0.0.1:1883"
+    tls_enabled: false
+    cert_file: ""
+    key_file: ""
+    allow_lan_plaintext: false
+    max_clients: 256
+    max_payload_bytes: 65536
+
+  # Optional LAN HTTP proxy for non-MQTT LAN sub-devices (reuses the same tlelc1.* PBKDF2 auth).
+  http_proxy:
+    enabled: false
+    listen_addr: "127.0.0.1:8090"
+    tls_enabled: false
+    cert_file: ""
+    key_file: ""
+    allow_lan_plaintext: false
+    max_body_bytes: 65536
+
+tsl:
+  # Local immutable Thing-Model (TSL) validation cached from /device-access/v1/edge/snapshots/thing-models.
+  enabled: true
+  mode: "drop_invalid_fields" # drop_invalid_fields | strict
+
+sandbox:
+  # D11 Offline Custom Codec Sandbox (WASM recommended default; Goja JS disabled by default).
+  wasm:
+    enabled: true
+    max_module_bytes: 4194304 # 4 MiB
+    max_memory_pages: 256     # 16 MiB (256 * 64 KiB pages)
+    timeout_ms: 100           # 50..500 ms
+    max_output_bytes: 65536   # 64 KiB
+  js:
+    enabled: false            # Disabled by default; enable only if legacy JS codecs are required
+    timeout_ms: 100           # 50..500 ms
+    max_output_bytes: 65536   # 64 KiB
+    max_call_stack_depth: 64
+
+observability:
+  # Loopback-only diagnostics & Prometheus metrics by default (L1+L2-A+L2-B+L2-C full metric set)
+  listen_addr: "127.0.0.1:9108"
+  metrics_enabled: true
+
+# Wave L2-A/L2-B Remote-Managed Connectors & Selective Cloud Filter Policies (ADR 0828 / ADR 0829):
+# Multi-protocol southbound connectors (MODBUS_RTU, MODBUS_TCP, DLT645_2007, HJ212_2017,
+# MQTT_BRIDGE, HTTP_REST, OPC_UA, SIEMENS_S7, BACNET_IP, RAW_SOCKET) and selective telemetry
+# filter policies (PASSTHROUGH, DEADBAND, WINDOW_AGGREGATE with bypassOnLocalAlarm) are managed
+# remotely from ThingsLink Cloud via down/config (EDGE_CONNECTORS & EDGE_FILTER_POLICY) and
+# persisted atomically in SQLite edge_config_snapshot for offline-first cold start.
+#
+# Field secrets (HJ212 PW, external MQTT bridge password, HTTP Bearer/HMAC keys, OPC-UA username/X.509 key)
+# MUST NEVER appear in plaintext cloud configuration; place 0600 files under /etc/thingslink-edge/secrets/
+# and reference them via secretRef ("file:/etc/thingslink-edge/secrets/<name>" or "env:<VAR>").
+# Example 0600 field secret directory layout:
+#   /etc/thingslink-edge/secrets/access.token   (northbound ThingsLink gateway credential)
+#   /etc/thingslink-edge/secrets/hj212.pw       (HJ 212-2017 PW verified in constant time)
+#   /etc/thingslink-edge/secrets/http.token     (HTTP_REST Bearer/API key or Webhook HMAC secret)
+#   /etc/thingslink-edge/secrets/mqtt.pass      (external MQTT_BRIDGE broker password)
+#   /etc/thingslink-edge/secrets/opcua.pass     (OPC_UA USERNAME password or X.509 private key PEM)

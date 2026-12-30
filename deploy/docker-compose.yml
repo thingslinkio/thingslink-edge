@@ -1,0 +1,23 @@
+services:
+  thingslink-edge:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ghcr.io/thingslinkio/thingslink-edge:0.4.0
+    container_name: thingslink-edge
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./edge.yaml:/etc/thingslink-edge/edge.yaml:ro
+      - ./secrets:/etc/thingslink-edge/secrets:ro
+      - edge_data:/var/lib/thingslink-edge
+    # Uncomment for physical RS485/RS232 serial adapters on Linux hosts:
+    # devices:
+    #   - /dev/ttyUSB0:/dev/ttyUSB0
+    ports:
+      - "127.0.0.1:9108:9108"
+
+volumes:
+  edge_data:

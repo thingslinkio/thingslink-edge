@@ -1,0 +1,14 @@
+# Exclude local build outputs, runtime databases, secrets, and OS metadata from Docker context
+.git/
+.github/
+.DS_Store
+bin/
+dist/
+secrets/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.env
+edge.yaml
+edge.local.yaml

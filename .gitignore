@@ -1,0 +1,12 @@
+# ThingsLink Edge local build & runtime artifacts
+.DS_Store
+/bin/
+/dist/
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.env
+edge.yaml
+edge.local.yaml
+/secrets/

@@ -1,0 +1,27 @@
+[Unit]
+Description=ThingsLink Edge Autonomous Industrial Gateway
+Documentation=https://thingslink.io
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=thingslink-edge
+Group=thingslink-edge
+SupplementaryGroups=dialout
+ExecStart=/usr/local/bin/thingslink-edge run --config /etc/thingslink-edge/edge.yaml
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=65536
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/thingslink-edge
+ReadOnlyPaths=/etc/thingslink-edge
+
+[Install]
+WantedBy=multi-user.target
